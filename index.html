@@ -201,6 +201,12 @@ button:focus-visible{outline:3px solid color-mix(in srgb,var(--leaf) 40%,transpa
  .shop .it{border-top:1px solid #ccc;padding:6px 0;break-inside:avoid}.shop .ck{border:2px solid #000;color:#000;width:22px;height:22px;border-radius:4px;background:none}
  .shop .got .nm{text-decoration:none;opacity:1}.cat{color:#000}.ci{display:none}
 }
+.login{min-height:88vh;display:grid;place-items:center;padding:20px 0}
+.lgcard{background:var(--card);border-radius:30px;padding:34px 22px 26px;text-align:center;box-shadow:var(--shadow);border:1px solid var(--ring);width:100%;max-width:400px}
+.lgcard h1{margin:0;font-size:28px;font-weight:800;letter-spacing:-.6px}
+.logo.xl{width:68px;height:68px;border-radius:22px;margin:0 auto 16px}
+#gbtn{display:flex;justify-content:center;margin-top:24px;min-height:44px}
+.lgmsg{color:var(--coral);font-size:14px;font-weight:600;margin-top:14px;min-height:20px}.lgmsg.ok{color:var(--mut)}
 .hnav{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .hnav div{display:flex;gap:6px}
 .hnav button{width:32px;height:32px;border-radius:50%;border:0;background:rgba(255,255,255,.16);color:inherit;font-size:17px;font-weight:800;cursor:pointer;display:grid;place-items:center}
@@ -233,6 +239,7 @@ button:focus-visible{outline:3px solid color-mix(in srgb,var(--leaf) 40%,transpa
 {
 // Alamat Apps Script (Deploy > Aplikasi web).
 const API_URL = 'https://script.google.com/macros/s/AKfycbxppAWm1DwBCMSmAOczYxM3flFAVUMsoteRyFVO-ScwYNq_JlTE_QCqxVe9VVkNO_i3rQ/exec';
+const CLIENT_ID = '990377514984-ff6n4qmlka1ak6jcmsbrq09a0j22jdbt.apps.googleusercontent.com';
 const SHEET_URL = 'https://docs.google.com/spreadsheets/d/1o4C0KF_SH7TmgXE5mqcA70Lh1TmehqJ-W9ETEasJlKE/edit';
 const BLN = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
 const BULAN = ['Januari','Februari','Maret','April','Mei','Juni','Juli','Agustus','September','Oktober','November','Desember'];
@@ -299,12 +306,12 @@ function unitPrice(name, qty, unit, est) {
 
 /* ---------- Server ---------- */
 async function api(action, payload) {
-  const body = JSON.stringify(Object.assign({ action, pin: ls('br_pin') || '' }, payload || {}));
+  const body = JSON.stringify(Object.assign({ action, sess: ls('br_sess') || '' }, payload || {}));
   let r;
   try { r = await fetch(API_URL, { method: 'POST', body, redirect: 'follow' }); }
   catch (e) { throw new Error('Tidak bisa menghubungi server. Cek internet.'); }
   let j; try { j = await r.json(); } catch (e) { throw new Error('Jawaban server tidak terbaca (HTTP ' + r.status + ')'); }
-  if (!j.ok) { if (j.error === 'PIN_SALAH') { askPin(); throw new Error('PIN dibutuhkan'); } throw new Error(j.error); }
+  if (!j.ok) { if (j.error === 'LOGIN' && action !== 'login') { logoutLocal('Sesi berakhir. Silakan masuk lagi.'); throw new Error('Perlu masuk'); } throw new Error(j.error); }
   return j.data;
 }
 function setState(d) {
@@ -332,7 +339,7 @@ async function flushQueue() {
     while ((q = Q()).length) {
       const s0 = q[0];
       try { await api('take', { id: s0.id, on: s0.on }); }
-      catch (e) { if (/menghubungi server/.test(e.message) || e.message === 'PIN dibutuhkan') break; }
+      catch (e) { if (/menghubungi server/.test(e.message) || e.message === 'Perlu masuk') break; }
       ls('br_q', JSON.stringify(Q().filter(x => !(x.id === s0.id && x.on === s0.on))));
     }
   } finally { flushing = false; if (S.shop) render(); }
@@ -340,10 +347,11 @@ async function flushQueue() {
 window.addEventListener('online', flushQueue);
 setInterval(() => { if (Q().length) flushQueue(); }, 20000);
 async function load() {
+  if (!ls('br_sess')) { S.login = true; return render(); }
   let cached = null; try { cached = JSON.parse(ls('br_cache') || 'null'); } catch (e) { }
   if (cached && !S.items.length) { setState(cached); render(); } else busy(true);
   try { setState(await api('init')); S.err = ''; }
-  catch (e) { if (e.message !== 'PIN dibutuhkan') { if (S.items.length) toast('Tidak ada sinyal. Menampilkan data terakhir.'); else S.err = e.message; } }
+  catch (e) { if (e.message !== 'Perlu masuk') { if (S.items.length) toast('Tidak ada sinyal. Menampilkan data terakhir.'); else S.err = e.message; } }
   busy(false); render(); flushQueue(); fillJenis();
 }
 /* Isi jenis barang yang masih kosong (AI, di belakang layar) */
@@ -355,13 +363,42 @@ async function fillJenis() {
 async function act(action, payload, msg) {
   busy(true);
   try { const d = await api(action, payload); setState(d); busy(false); render(); if (msg) toast(typeof msg === 'function' ? msg(d) : msg); return d || true; }
-  catch (e) { busy(false); if (e.message !== 'PIN dibutuhkan') toast('Gagal: ' + e.message); return null; }
+  catch (e) { busy(false); if (e.message !== 'Perlu masuk') toast('Gagal: ' + e.message); return null; }
 }
-function askPin() {
-  openSheet('<h2 style="margin:0 0 6px;font-size:20px">Masukkan PIN</h2><div class="mut">PIN cukup diisi sekali di HP ini.</div>' +
-    '<input id="pin" type="password" inputmode="numeric" autocomplete="off" style="margin-top:12px" placeholder="PIN">' +
-    '<div class="row" style="margin-top:14px"><button class="btn g grow" data-a="savepin">Masuk</button></div>');
-  setTimeout(() => { const p = $('pin'); if (p) p.focus(); }, 60);
+/* ---------- Masuk dengan Google ---------- */
+const me = () => { try { return JSON.parse(ls('br_me') || 'null') || {}; } catch (e) { return {}; } };
+function logoutLocal(msg) {
+  ['br_sess', 'br_me', 'br_cache', 'br_q', 'br_shop'].forEach(k => { try { localStorage.removeItem(k); } catch (e) { } });
+  S.items = []; S.notas = []; S.users = null; S.shop = false; S.left = null; S.tab = 'home'; S.login = true; S.loginMsg = msg || ''; closeSheet(); render();
+}
+function viewLogin() {
+  return '<div class="login"><div class="lgcard"><div class="logo xl"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 8h14l-1.3 10.2a2 2 0 0 1-2 1.8H8.3a2 2 0 0 1-2-1.8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg></div>' +
+    '<h1>Belanja Rumah</h1><p class="mut" style="font-size:15px;margin:6px 0 0">Catatan belanja keluarga. Masuk dengan akun Google yang sudah didaftarkan.</p>' +
+    '<div id="gbtn"></div><div class="lgmsg" id="lgmsg">' + esc(S.loginMsg || '') + '</div>' +
+    '<p class="mut" style="margin:18px 0 0;font-size:12px">Hanya email &amp; nama yang dipakai. <a href="privasi.html">Kebijakan privasi</a></p></div></div>';
+}
+let gisLoading = false;
+function mountGoogle() {
+  const el = $('gbtn'); if (!el) return;
+  if (!window.google || !google.accounts || !google.accounts.id) {
+    if (!gisLoading) { gisLoading = true; const sc = document.createElement('script'); sc.src = 'https://accounts.google.com/gsi/client'; sc.async = true; sc.onload = mountGoogle; sc.onerror = () => { gisLoading = false; const m = $('lgmsg'); if (m) m.textContent = 'Tombol Google tidak termuat. Cek internet lalu muat ulang halaman.'; }; document.head.appendChild(sc); }
+    return;
+  }
+  if (!mountGoogle.init) { google.accounts.id.initialize({ client_id: CLIENT_ID, callback: onCred, ux_mode: 'popup', auto_select: false, use_fedcm_for_prompt: true }); mountGoogle.init = true; }
+  el.innerHTML = '';
+  google.accounts.id.renderButton(el, { type: 'standard', theme: isDark() ? 'filled_black' : 'outline', size: 'large', shape: 'pill', text: 'signin_with', logo_alignment: 'left', locale: 'id', width: 260 });
+}
+async function onCred(resp) {
+  const m = $('lgmsg'); if (m) { m.className = 'lgmsg ok'; m.textContent = 'Memeriksa akun…'; }
+  try {
+    const d = await api('login', { idToken: resp.credential });
+    ls('br_sess', d.sess); ls('br_me', JSON.stringify({ email: d.email, name: d.name }));
+    S.login = false; S.loginMsg = ''; S.lastKey = ''; toast('Halo, ' + d.name + '!'); load();
+  } catch (e) {
+    const u = /^BUKAN_PENGGUNA: (.+)$/.exec(e.message);
+    S.loginMsg = u ? 'Email ' + u[1] + ' belum terdaftar. Minta yang sudah terdaftar menambahkannya di Atur → Pengguna.' : e.message;
+    render();
+  }
 }
 
 /* ---------- Foto nota ---------- */
@@ -392,8 +429,9 @@ function render() {
   const salam = hr < 11 ? 'Selamat pagi' : hr < 15 ? 'Selamat siang' : hr < 18 ? 'Selamat sore' : 'Selamat malam';
   $('hiDate').textContent = (S.tab === 'home' ? salam + ' · ' : '') + HARI[now.getDay()] + ', ' + fmtShort(todayStr());
   $('hTitle').textContent = { home: 'Belanja Rumah', plan: 'Rencana', nota: 'Scan nota', done: 'Riwayat', set: 'Pengaturan' }[S.tab] || 'Belanja Rumah';
-  document.querySelector('.tabs').style.display = S.shop || S.left ? 'none' : '';
-  document.querySelector('.top').style.display = S.shop || S.left ? 'none' : '';
+  document.querySelector('.tabs').style.display = S.shop || S.left || S.login ? 'none' : '';
+  document.querySelector('.top').style.display = S.shop || S.left || S.login ? 'none' : '';
+  if (S.login) { const mn = $('main'); mn.classList.remove('anim'); mn.innerHTML = viewLogin(); S.lastKey = 'login'; mountGoogle(); return; }
   document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === S.tab));
   let h;
   if (S.err) h = '<div class="slip"><h2><span>Belum tersambung</span></h2><p style="margin:0 0 12px">' + esc(S.err) + '</p><button class="btn g" data-a="retry">Coba lagi</button></div>';
@@ -760,6 +798,11 @@ function viewHome() {
 }
 
 /* Pengaturan */
+async function loadUsers() {
+  if (loadUsers.busy) return; loadUsers.busy = true;
+  try { S.users = (await api('users')).users; } catch (e) { S.users = []; }
+  loadUsers.busy = false; if (S.tab === 'set') render();
+}
 function viewSet() {
   const used = groupBy(S.items, i => i.cat);
   let h = '<div class="slip"><h2><span>Kategori</span><span>' + S.kat.length + '</span></h2>' +
@@ -773,8 +816,16 @@ function viewSet() {
   const th = ls('br_theme') || '';
   h += '<div class="slip"><h2><span>Tampilan</span><span>di HP ini</span></h2><div class="seg" style="margin-top:0">' + [['', 'Otomatis'], ['light', 'Terang'], ['dark', 'Gelap']].map(([k, t]) => '<button class="' + (th === k ? 'on' : '') + '" data-a="themeset" data-k="' + k + '" style="flex:1">' + t + '</button>').join('') + '</div>' +
     '<div class="mut" style="margin-top:8px">Otomatis mengikuti setelan HP. Bisa juga diganti cepat lewat tombol ' + (isDark() ? '☀' : '🌙') + ' di pojok atas.</div></div>';
-  h += '<div class="slip"><h2><span>HP ini</span></h2><label class="mut" for="by">Nama pencatat</label><input id="by" value="' + esc(ls('br_by') || '') + '" placeholder="mis: Hakim" style="margin-top:4px">' +
-    '<div class="row" style="margin-top:12px"><button class="btn l grow" data-a="pinchange">Ganti PIN di HP ini</button><button class="btn l grow" data-a="retry">Muat ulang data</button></div>' +
+  const M = me();
+  h += '<div class="slip"><h2><span>Pengguna</span><span>yang boleh masuk</span></h2>';
+  if (!S.users) { h += '<div class="empty" style="padding:10px">Memuat…</div>'; loadUsers(); }
+  else h += S.users.map(u => '<div class="it two" style="padding:10px 0"><div><div class="nm">' + esc(u.name || u.email.split('@')[0]) + (u.email === M.email ? ' <small>(Anda)</small>' : '') + '</div><div class="mut">' + esc(u.email) + '</div></div>' +
+    (u.email === M.email ? '' : '<button class="x' + (S.delArm === 'u:' + u.email ? ' arm' : '') + '" data-a="udel" data-k="' + esc(u.email) + '" aria-label="Hapus akses">' + (S.delArm === 'u:' + u.email ? 'Hapus?' : '✕') + '</button>') + '</div>').join('');
+  h += '<div class="mut" style="margin:10px 0 6px">Tambah orang rumah (akun Google / Gmail):</div><input id="uEmail" type="email" inputmode="email" autocomplete="off" placeholder="email@gmail.com">' +
+    '<div class="row nw" style="margin-top:8px"><input id="uName" placeholder="Nama, mis: Umi"><button class="btn g sm" style="flex:none" data-a="uadd">Tambah</button></div>' +
+    '<div class="mut" style="margin-top:8px">Yang dihapus langsung keluar dari semua HP-nya.</div></div>';
+  h += '<div class="slip"><h2><span>Akun</span></h2><div class="row nw" style="justify-content:space-between"><div><div class="nm">' + esc(M.name || '') + '</div><div class="mut">' + esc(M.email || '') + '</div></div><button class="btn red sm" style="flex:none" data-a="logout">Keluar</button></div>' +
+    '<div class="row" style="margin-top:12px"><button class="btn l grow" data-a="retry">Muat ulang data</button></div>' +
     '<div class="mut" style="margin-top:12px">Data tersimpan di <a href="' + SHEET_URL + '" target="_blank" rel="noopener" style="color:var(--leaf)">sheet Belanja Rumah</a>. AI: ' + (S.ai ? 'aktif' : 'belum aktif') + '.</div></div>';
   return h;
 }
@@ -888,8 +939,20 @@ document.addEventListener('click', async e => {
     return act('add', { items: [{ name: c.name, qty: c.qty, unit: c.unit, cat: c.cat, est: c.price, jenis: c.jenis || '' }], by: ls('br_by') || '' }, c.name + ' masuk rencana');
   }
   if (a === 'close') return closeSheet();
-  if (a === 'savepin') { ls('br_pin', ($('pin').value || '').trim()); closeSheet(); return load(); }
-  if (a === 'pinchange') return askPin();
+  if (a === 'logout') { try { await api('logout'); } catch (x) { } return logoutLocal(''); }
+  if (a === 'uadd') {
+    const em = ($('uEmail').value || '').trim().toLowerCase(), nm = ($('uName').value || '').trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) return toast('Tulis email yang benar');
+    busy(true); try { S.users = (await api('addUser', { email: em, name: nm })).users; toast(em + ' bisa masuk sekarang'); } catch (x) { if (x.message !== 'Perlu masuk') toast('Gagal: ' + x.message); }
+    busy(false); return render();
+  }
+  if (a === 'udel') {
+    const k = 'u:' + b.dataset.k;
+    if (S.delArm !== k) { S.delArm = k; render(); setTimeout(() => { if (S.delArm === k) { S.delArm = null; render(); } }, 3000); return; }
+    S.delArm = null; busy(true);
+    try { S.users = (await api('delUser', { email: b.dataset.k })).users; toast('Akses ' + b.dataset.k + ' dihapus'); } catch (x) { if (x.message !== 'Perlu masuk') toast('Gagal: ' + x.message); }
+    busy(false); return render();
+  }
   if (a === 'buy') return sheetBuy(id);
   if (a === 'edit') return sheetEdit(id);
   if (a === 'hist') return sheetHist(id);
@@ -930,7 +993,7 @@ document.addEventListener('click', async e => {
   if (a === 'parse') {
     const t = ($('txt').value || '').trim(); if (!t) return toast('Tulis dulu barangnya'); S.draft = t; busy(true);
     try { S.preview = ((await api('parse', { text: t })).items || []).map(it => Object.assign(it, { qtyOrig: it.qty, estOrig: it.est })); if (!S.preview.length) toast('Tidak ada barang terbaca'); }
-    catch (err) { if (err.message !== 'PIN dibutuhkan') toast('Gagal: ' + err.message); }
+    catch (err) { if (err.message !== 'Perlu masuk') toast('Gagal: ' + err.message); }
     busy(false); return render();
   }
   if (a === 'usehint') { $('ee').value = Math.round(S.eUP.up * numQ($('eq').value)); S.eTouched = true; editHint(); return; }
@@ -1004,7 +1067,7 @@ document.addEventListener('click', async e => {
   if (a === 'read') {
     b.disabled = true; b.textContent = 'AI sedang membaca nota…'; busy(true);
     try { S.nota = await api('nota', { images: S.shots.map(s => ({ data: s.data, mime: s.mime })) }); if (!S.nota.items.length) toast('Tidak ada barang terbaca di nota'); }
-    catch (err) { if (err.message !== 'PIN dibutuhkan') toast(err.message); }
+    catch (err) { if (err.message !== 'Perlu masuk') toast(err.message); }
     busy(false); return render();
   }
   if (a === 'ndel') { S.nota.items.splice(+b.dataset.k, 1); return render(); }
@@ -1022,7 +1085,7 @@ document.addEventListener('click', async e => {
     } catch (err) {
       busy(false);
       if (/^NOTA_DOBEL/.test(err.message)) { S.nota.dupe = { toko: S.nota.toko, tanggal: S.nota.tanggal, total: S.nota.total, count: S.nota.items.length }; render(); toast('Nota ini sepertinya sudah pernah disimpan'); }
-      else if (err.message !== 'PIN dibutuhkan') toast('Gagal: ' + err.message);
+      else if (err.message !== 'Perlu masuk') toast('Gagal: ' + err.message);
     }
   }
 });
